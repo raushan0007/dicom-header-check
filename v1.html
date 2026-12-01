@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>DICOM Header Check v1</title>
+<script src="dict.js"></script><script src="parser.js"></script>
+<style>body{font:14px system-ui;margin:20px}table{border-collapse:collapse}td{border-bottom:1px solid #ddd;padding:3px 8px;font-family:monospace}</style></head>
+<body><h1>DICOM Header Check (v1)</h1><input type="file" id="f" accept=".dcm,application/dicom"><button id="s">Load sample</button><p id="err"></p><table id="t"></table>
+<script>
+function show(buf){try{const d=parseDicom(buf);document.getElementById('err').textContent=d.elements.length+' elements, TS '+d.transferSyntax;
+document.getElementById('t').innerHTML=d.elements.map(e=>`<tr><td>${'&gt; '.repeat(e.depth)}(${e.tag.slice(0,4)},${e.tag.slice(4)})</td><td>${e.vr}</td><td>${e.name}</td><td>${String(e.value).replace(/</g,'&lt;')}</td></tr>`).join('')}catch(x){document.getElementById('err').textContent='Error: '+x.message}}
+document.getElementById('f').onchange=e=>e.target.files[0].arrayBuffer().then(show);
+document.getElementById('s').onclick=()=>fetch('sample-ct.dcm').then(r=>r.arrayBuffer()).then(show);
+</script></body></html>

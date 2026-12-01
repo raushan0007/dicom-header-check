@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DICOM Header Check — see what's inside a .dcm before you share it</title>
+<meta name="description" content="Drop a DICOM file and see every header tag, which ones carry patient identifiers, and a preview of the image. Runs entirely in your browser; nothing is uploaded.">
+<script src="dict.js"></script>
+<script src="parser.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#16202b;--mute:#5d6b7a;--line:#e3e7ec;--acc:#0b7a75;--red:#c4362c;--amber:#b7791f;--blue:#2b6cb0}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+header{background:#0f2a3a;color:#fff;padding:22px 20px}
+header .w,main{max-width:1150px;margin:auto}
+h1{margin:0;font-size:24px}h1 small{font-weight:500;color:#8fd3cf;font-size:14px;margin-left:8px}
+header p{margin:6px 0 0;color:#c9d6df;max-width:760px}
+main{padding:18px 20px 40px}
+.drop{border:2px dashed #9fb3c4;border-radius:14px;background:var(--card);padding:26px;text-align:center;cursor:pointer;transition:.15s}
+.drop.over{border-color:var(--acc);background:#eaf7f6}
+.drop b{font-size:17px}.drop p{margin:6px 0 0;color:var(--mute);font-size:13.5px}
+.btns{margin-top:12px;display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+button{font:inherit;font-size:13.5px;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 12px;cursor:pointer}
+button.p{background:var(--acc);color:#fff;border-color:var(--acc)}
+#msg{margin:12px 0 0;font-size:13.5px}#msg.err{color:var(--red)}#msg.warn{color:var(--amber)}
+#out{display:none;margin-top:16px;gap:16px;grid-template-columns:300px 1fr}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:14px;margin:0 0 8px;text-transform:uppercase;letter-spacing:.06em;color:var(--mute)}
+canvas{width:100%;background:#000;border-radius:8px;image-rendering:pixelated}
+dl{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;margin:0;font-size:13.5px}dt{color:var(--mute)}dd{margin:0;word-break:break-all}
+.risk{display:flex;gap:8px;flex-wrap:wrap;margin:4px 0 10px}
+.pill{border-radius:999px;padding:3px 10px;font-size:12.5px;font-weight:600;cursor:pointer;border:1px solid transparent}
+.pill.d{background:#fde8e6;color:var(--red)}.pill.q{background:#fdf1dc;color:var(--amber)}.pill.u{background:#e6effa;color:var(--blue)}.pill.pr{background:#eee;color:#444}.pill.on{border-color:currentColor}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:8px}
+input[type=search]{flex:1;min-width:180px;font:inherit;padding:6px 10px;border:1px solid var(--line);border-radius:8px}
+.tw{max-height:560px;overflow:auto;border:1px solid var(--line);border-radius:8px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th{position:sticky;top:0;background:#f0f3f6;text-align:left;padding:6px 8px;font-weight:600}
+td{padding:4px 8px;border-top:1px solid var(--line);vertical-align:top}
+td.t{font-family:ui-monospace,Consolas,monospace;white-space:nowrap}td.v{word-break:break-all;font-family:ui-monospace,Consolas,monospace}
+tr.d td:first-child{box-shadow:inset 3px 0 var(--red)}tr.q td:first-child{box-shadow:inset 3px 0 var(--amber)}tr.u td:first-child{box-shadow:inset 3px 0 var(--blue)}tr.pr td:first-child{box-shadow:inset 3px 0 #888}
+.flag{font-size:11.5px;font-weight:600;border-radius:4px;padding:1px 6px;white-space:nowrap}
+.flag.d{background:#fde8e6;color:var(--red)}.flag.q{background:#fdf1dc;color:var(--amber)}.flag.u{background:#e6effa;color:var(--blue)}.flag.pr{background:#eee;color:#444}
+.wl{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--mute);margin-top:8px}.wl input{width:100%}
+section.about{margin-top:22px;font-size:14px;color:#33424f}section.about h3{font-size:15px;margin:14px 0 4px}
+footer{color:var(--mute);font-size:12.5px;max-width:1150px;margin:auto;padding:0 20px 30px}
+#out>*{min-width:0}
+@media(max-width:820px){#out{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header><div class="w">
+<h1>DICOM Header Check <small>v2</small></h1>
+<p>Before you email a scan, attach it to a ticket or hand it to a vendor, see exactly what's inside: every header tag, which ones identify the patient, and the image itself. <b>Runs 100% in your browser — the file never leaves your computer.</b></p>
+</div></header>
+<main>
+<div class="drop" id="drop" tabindex="0">
+<b>Drop a .dcm file here</b> or click to choose one
+<p>Uncompressed images get a preview; compressed ones still show every tag.</p>
+<input type="file" id="file" accept=".dcm,application/dicom,*/*" hidden>
+<div class="btns"><button class="p" data-s="sample-ct.dcm">Try synthetic CT sample</button><button data-s="sample-mr.dcm">Try synthetic MR sample (implicit VR)</button></div>
+</div>
+<p id="msg"></p>
+
+<div id="out">
+<div>
+<div class="card"><h2>Image</h2><canvas id="cv" width="256" height="256"></canvas>
+<div class="wl">Level<input type="range" id="wc"></div><div class="wl">Width<input type="range" id="ww"></div>
+<p id="pxnote" style="font-size:12.5px;color:var(--mute);margin:6px 0 0"></p></div>
+<div class="card" style="margin-top:16px"><h2>Summary</h2><dl id="sum"></dl></div>
+</div>
+<div class="card">
+<h2>Privacy check</h2>
+<div class="risk" id="risk"></div>
+<div class="tools"><input type="search" id="q" placeholder="Filter by tag, name or value (e.g. 0010, Patient, 2026)"><button id="csv">Copy as CSV</button><button id="phiOnly">Show flagged only</button></div>
+<div class="tw"><table><thead><tr><th>Tag</th><th>VR</th><th>Name</th><th>Value</th><th>Flag</th></tr></thead><tbody id="tb"></tbody></table></div>
+</div>
+</div>
+
+<section class="about">
+<h3>Why I built this</h3>
+I support PACS and teleradiology systems. When a study misbehaves, someone always needs "just the header" — and the usual answer is to install a desktop viewer or send the file somewhere. This prototype answers two questions in seconds, in any browser: <i>what does this file actually say?</i> and <i>what in it identifies the patient?</i>
+<h3>What changed after v1</h3>
+v1 parsed the file and printed a flat tag list. Testing it like a new user, three things stood out: (1) a file exported without the 128-byte DICOM preamble was rejected outright; (2) a 40+ row list didn't tell me which tags were sensitive; (3) I still had to open a viewer to confirm it was the right image. v2 reads raw datasets, flags identifiers using the DICOM PS3.15 Basic Confidentiality Profile as a guide (red = direct identifiers, amber = dates/places/devices, blue = UIDs that should be remapped, grey = private tags to review), adds search + "flagged only", a windowed image preview, and CSV export.
+<h3>Limits (honest)</h3>
+Little-endian files only; compressed pixel data (JPEG/JPEG 2000/RLE) is listed but not previewed. Flags are a review aid, not a de-identification guarantee — burned-in text in the pixels is not detected. The two sample files are synthetic (made with pydicom, fake names).
+</section>
+</main>
+<footer>Built by Raushan Kumar Gupta with help from Claude · plain HTML + JavaScript, no libraries, no server · tag names from the DICOM data dictionary (via pydicom).</footer>
+
+<script>
+const $=id=>document.getElementById(id);
+const DIRECT=new Set(['00100010','00100020','00100030','00100032','00101000','00101001','00101002','00101005','00101040','00102154','00102155','00104000','00080050','00080090','00080092','00080094','00081048','00081050','00081060','00081070','00321032','00321033','00400006','00080081','00380010','00102160','00101060','00200010','00401001','00402016','00402017','00380300','00400275']);
+const QUASI=new Set(['00080020','00080021','00080022','00080023','0008002A','00080030','00080031','00080032','00080033','00100040','00101010','00101020','00101030','00080080','00081010','00081040','00181000','00181030','00081030','0008103E','00321060','00400244','00400245','00400253','00400254','00280301','00181020','00081090','00180015']);
+const LABEL={d:'Direct identifier',q:'Quasi-identifier',u:'UID — remap',pr:'Private — review'};
+const PILL={d:['direct identifier','direct identifiers'],q:['date/place/device tag','date/place/device tags'],u:['UID to remap','UIDs to remap'],pr:['private tag','private tags']};
+let D=null,flagOnly=false,activeCat=null;
+function cat(e){if(e.tag.startsWith('FFFE'))return'';const g=parseInt(e.tag.slice(0,4),16);if(g===2)return'';
+ if(DIRECT.has(e.tag))return'd';if(QUASI.has(e.tag))return'q';if(g%2===1)return'pr';if(e.vr==='UI'&&!['00080016','00081150','00020002','00020010','00080005'].includes(e.tag)&&!/^1\.2\.840\.10008\./.test(e.value))return'u';return''}
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function render(){const q=$('q').value.trim().toLowerCase();
+ const rows=D.elements.filter(e=>{const c=e.cat;if(flagOnly&&!c)return false;if(activeCat&&c!==activeCat)return false;if(!q)return true;
+  return (e.tag+' ('+e.tag.slice(0,4)+','+e.tag.slice(4)+') '+e.name+' '+e.value).toLowerCase().includes(q)});
+ $('tb').innerHTML=rows.map(e=>`<tr class="${e.cat}"><td class="t">${'› '.repeat(e.depth)}(${e.tag.slice(0,4)},${e.tag.slice(4)})</td><td>${e.vr}</td><td>${esc(e.name)}</td><td class="v">${esc(e.value)}</td><td>${e.cat?`<span class="flag ${e.cat}">${LABEL[e.cat]}</span>`:''}</td></tr>`).join('')||'<tr><td colspan=5 style="color:#777">No matching tags.</td></tr>'}
+function sopName(uid){const m={'1.2.840.10008.5.1.4.1.1.2':'CT Image','1.2.840.10008.5.1.4.1.1.4':'MR Image','1.2.840.10008.5.1.4.1.1.1':'CR Image','1.2.840.10008.5.1.4.1.1.1.1':'Digital X-Ray (presentation)','1.2.840.10008.5.1.4.1.1.6.1':'Ultrasound Image','1.2.840.10008.5.1.4.1.1.7':'Secondary Capture','1.2.840.10008.5.1.4.1.1.1.2':'Digital Mammography','1.2.840.10008.5.1.4.1.1.128':'PET Image','1.2.840.10008.5.1.4.1.1.88.11':'Basic Text SR'};return m[uid]?m[uid]+' Storage':uid}
+function tsName(uid){const m={'1.2.840.10008.1.2':'Implicit VR Little Endian','1.2.840.10008.1.2.1':'Explicit VR Little Endian','1.2.840.10008.1.2.2':'Explicit VR Big Endian','1.2.840.10008.1.2.4.50':'JPEG Baseline','1.2.840.10008.1.2.4.70':'JPEG Lossless','1.2.840.10008.1.2.4.90':'JPEG 2000 Lossless','1.2.840.10008.1.2.4.91':'JPEG 2000','1.2.840.10008.1.2.5':'RLE Lossless'};return m[uid]||uid||'(none — raw dataset)'}
+let PX=null;
+function setupImage(){const g=D.get,rows=+g('00280010'),cols=+g('00280011'),ba=+g('00280100'),pr=+g('00280103'),spp=+g('00280002')||1,pi=g('00280004');
+ const p=D.pixel;PX=null;const cv=$('cv'),ctx=cv.getContext('2d');ctx.fillStyle='#000';ctx.fillRect(0,0,cv.width,cv.height);
+ const note=t=>{$('pxnote').textContent=t;$('wc').disabled=$('ww').disabled=true};
+ if(!p)return note('No pixel data in this file.');
+ if(p.encapsulated)return note('Pixel data is compressed ('+tsName(D.transferSyntax)+'); preview not supported in this prototype.');
+ if(spp!==1||!rows||!cols||!(ba===8||ba===16))return note('Preview supports single-channel 8/16-bit images only.');
+ const n=rows*cols;if(p.offset+n*(ba/8)>D.buf.byteLength)return note('Pixel data is shorter than Rows×Columns — file may be truncated or multi-frame.');
+ const slope=+g('00281053')||1,icpt=+g('00281052')||0;const a=new Float32Array(n);
+ for(let i=0;i<n;i++){const o=p.offset+i*(ba/8);const v=ba===8?D.dv.getUint8(o):(pr?D.dv.getInt16(o,true):D.dv.getUint16(o,true));a[i]=v*slope+icpt}
+ let mn=Infinity,mx=-Infinity;for(const v of a){if(v<mn)mn=v;if(v>mx)mx=v}
+ const wc=parseFloat((g('00281050')||'').split('\\')[0]),ww=parseFloat((g('00281051')||'').split('\\')[0]);
+ PX={a,rows,cols,inv:pi==='MONOCHROME1'};cv.width=cols;cv.height=rows;
+ $('wc').disabled=$('ww').disabled=false;$('wc').min=mn;$('wc').max=mx;$('ww').min=1;$('ww').max=Math.max(2,(mx-mn)*2);
+ $('wc').value=isFinite(wc)?wc:(mn+mx)/2;$('ww').value=isFinite(ww)?ww:Math.max(1,mx-mn);
+ $('pxnote').textContent=`${cols}×${rows}, ${ba}-bit${pr?' signed':''}, ${pi}. Drag the sliders to change window level/width.`;draw()}
+function draw(){if(!PX)return;const {a,rows,cols,inv}=PX,c=+$('wc').value,w=+$('ww').value,lo=c-w/2;const cv=$('cv'),ctx=cv.getContext('2d'),im=ctx.createImageData(cols,rows);
+ for(let i=0;i<a.length;i++){let v=Math.max(0,Math.min(255,(a[i]-lo)/w*255));if(inv)v=255-v;im.data[i*4]=im.data[i*4+1]=im.data[i*4+2]=v;im.data[i*4+3]=255}ctx.putImageData(im,0,0)}
+$('wc').oninput=$('ww').oninput=draw;
+function show(buf,name){const m=$('msg');m.className='';
+ try{D=parseDicom(buf)}catch(x){m.className='err';m.textContent='Could not read '+name+': '+x.message;$('out').style.display='none';return}
+ if(D.elements.filter(e=>window.DICT[e.tag]).length<3){m.className='err';m.textContent='Could not read '+name+': this does not look like a DICOM file.';$('out').style.display='none';return}
+ D.elements.forEach(e=>e.cat=cat(e));const g=D.get;
+ const counts={d:0,q:0,u:0,pr:0};D.elements.forEach(e=>e.cat&&counts[e.cat]++);
+ $('risk').innerHTML=Object.keys(counts).map(k=>`<span class="pill ${k}" data-c="${k}">${counts[k]} ${PILL[k][counts[k]===1?0:1]}</span>`).join('')+(g('00280301')==='YES'?'<span class="pill d">Burned-in annotation: YES</span>':'');
+ $('risk').querySelectorAll('.pill[data-c]').forEach(p=>p.onclick=()=>{activeCat=activeCat===p.dataset.c?null:p.dataset.c;$('risk').querySelectorAll('.pill').forEach(x=>x.classList.toggle('on',x.dataset.c===activeCat));render()});
+ const s=[['File',name],['Modality',g('00080060')],['Type',sopName(g('00080016'))],['Transfer syntax',tsName(D.transferSyntax)],['Study date',g('00080020').replace(/^(\d{4})(\d\d)(\d\d)$/,'$1-$2-$3')],['Description',g('00081030')],['Series / instance',(g('00200011')||'–')+' / '+(g('00200013')||'–')],['Size',(buf.byteLength/1024).toFixed(1)+' KB, '+D.elements.length+' elements']];
+ $('sum').innerHTML=s.map(([k,v])=>`<dt>${k}</dt><dd>${esc(v||'–')}</dd>`).join('');
+ const total=counts.d+counts.q;m.className=D.warnings.length?'warn':'';
+ m.textContent=(D.warnings.length?D.warnings.join(' ')+' ':'')+(counts.d?`⚠ ${counts.d} direct identifier tag(s) present — de-identify before sharing outside your organisation.`:'No direct identifier tags found in the header.');
+ $('out').style.display='grid';activeCat=null;render();setupImage()}
+$('drop').onclick=e=>{if(e.target.tagName!=='BUTTON')$('file').click()};
+$('drop').onkeydown=e=>{if(e.key==='Enter')$('file').click()};
+$('file').onchange=e=>{const f=e.target.files[0];if(f)f.arrayBuffer().then(b=>show(b,f.name))};
+['dragover','dragenter'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.add('over')}));
+['dragleave','drop'].forEach(t=>$('drop').addEventListener(t,e=>{e.preventDefault();$('drop').classList.remove('over')}));
+$('drop').addEventListener('drop',e=>{const f=e.dataTransfer.files[0];if(f)f.arrayBuffer().then(b=>show(b,f.name))});
+document.querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>fetch(b.dataset.s).then(r=>r.arrayBuffer()).then(x=>show(x,b.dataset.s)));
+$('q').oninput=render;
+$('phiOnly').onclick=()=>{flagOnly=!flagOnly;$('phiOnly').textContent=flagOnly?'Show all tags':'Show flagged only';render()};
+$('csv').onclick=()=>{const csv='tag,vr,name,value,flag\n'+D.elements.map(e=>[`(${e.tag.slice(0,4)},${e.tag.slice(4)})`,e.vr,e.name,e.value,e.cat?LABEL[e.cat]:''].map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(',')).join('\n');
+ navigator.clipboard.writeText(csv).then(()=>{$('csv').textContent='Copied ✓';setTimeout(()=>$('csv').textContent='Copy as CSV',1500)},()=>{$('csv').textContent='Copy blocked';})};
+</script>
+</body>
+</html>
